@@ -17,6 +17,11 @@ cd src
 pip install .
 ```
 ※pipコマンドはpythonの実行環境に合わせます。
+※`pybullet` のビルド/導入に失敗する環境では、`micromamba` 環境を作成してその中でインストールする運用を推奨します。
+```
+micromamba create -n gex python=3.11 -y
+micromamba run -n gex python -m pip install .
+```
 
 3. APIをimportして実行します。
 ```
