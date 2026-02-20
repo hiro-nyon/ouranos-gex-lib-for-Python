@@ -1,6 +1,18 @@
 --- a/README.md
 +++ b/README.md
-@@ -24,6 +24,13 @@
+@@ -17,6 +17,11 @@
+ pip install .
+ ```
+ ※pipコマンドはpythonの実行環境に合わせます。
++※`pybullet` のビルド/導入に失敗する環境では、`micromamba` 環境を作成してその中でインストールする運用を推奨します。
++```
++micromamba create -n gex python=3.11 -y
++micromamba run -n gex python -m pip install .
++```
+ 
+ 3. APIをimportして実行します。
+ ```
+@@ -24,6 +29,13 @@
  ```
  importと呼び出しの例はexamples/examples_api.pyにあります。
  
@@ -57,7 +69,39 @@
 -        ("spatial_id:", spatial_id, "option:", option, "crs:", crs),)
 -    # 座標を格納するリスト
 -    output_point = []
--
++    spatial_log.debug(
++        ("spatial_id:", spatial_id, "option:", option, "crs:", crs),)
++    parts = spatial_id.split('/')
++    try:
++        # 既存挙動互換: 不正フォーマット時は IndexError をそのまま送出する。
++        lon_index = int(parts[1])
++        lat_index = int(parts[2])
++        h_zoom = int(parts[0])
++        alt_index = int(parts[4])
++        v_zoom = int(parts[3])
++    except ValueError as exc:
++        raise SpatialIdError("INPUT_VALUE_ERROR") from exc
++
++    # 入力値チェック
++    # 水平、垂直方向の精度のどちらかが範囲内以外の場合、エラーとする。
++    if not (check_zoom(h_zoom) and check_zoom(v_zoom)):
++        raise SpatialIdError("INPUT_VALUE_ERROR")
++
++    vertical_point = _get_altitude_on_vertical_index_and_zoom(
++        alt_index, v_zoom)
++
++    # オプションで呼び出しの分岐
++    if option == const.Point_Option.CENTER:
++        # 中心点の座標を取得する。
++        output_point = [_get_center_point_on_voxel_offset(
++                lon_index, lat_index, h_zoom, vertical_point)]
++    elif option == const.Point_Option.VERTEX:
++        # 頂点の座標(計8個)を取得する。
++        output_point = _get_vertex_on_voxel_offset(
++                lon_index, lat_index, h_zoom, vertical_point)
++    else:
++        raise SpatialIdError("OPTION_FAILED_ERROR")
+ 
 -    # 空間IDから座標成分を取得する
 -    # 空間IDは"[水平精度]/[経度インデックス]/[緯度インデックス]/[垂直精度]/[高さインデックス]"形式とする。
 -    # 空間IDをx水平方向、y水平方向、垂直方向に分割する
@@ -123,39 +167,7 @@
 -                    errcheck=True)
 -            except Exception:
 -                raise SpatialIdError("VALUE_CONVERT_ERROR")
-+    spatial_log.debug(
-+        ("spatial_id:", spatial_id, "option:", option, "crs:", crs),)
-+    parts = spatial_id.split('/')
-+    try:
-+        # 既存挙動互換: 不正フォーマット時は IndexError をそのまま送出する。
-+        lon_index = int(parts[1])
-+        lat_index = int(parts[2])
-+        h_zoom = int(parts[0])
-+        alt_index = int(parts[4])
-+        v_zoom = int(parts[3])
-+    except ValueError as exc:
-+        raise SpatialIdError("INPUT_VALUE_ERROR") from exc
-+
-+    # 入力値チェック
-+    # 水平、垂直方向の精度のどちらかが範囲内以外の場合、エラーとする。
-+    if not (check_zoom(h_zoom) and check_zoom(v_zoom)):
-+        raise SpatialIdError("INPUT_VALUE_ERROR")
-+
-+    vertical_point = _get_altitude_on_vertical_index_and_zoom(
-+        alt_index, v_zoom)
-+
-+    # オプションで呼び出しの分岐
-+    if option == const.Point_Option.CENTER:
-+        # 中心点の座標を取得する。
-+        output_point = [_get_center_point_on_voxel_offset(
-+                lon_index, lat_index, h_zoom, vertical_point)]
-+    elif option == const.Point_Option.VERTEX:
-+        # 頂点の座標(計8個)を取得する。
-+        output_point = _get_vertex_on_voxel_offset(
-+                lon_index, lat_index, h_zoom, vertical_point)
-+    else:
-+        raise SpatialIdError("OPTION_FAILED_ERROR")
- 
+-
 -            point = Point(conv_lon, conv_lat, conv_alt)
 -            convert_point.append(point)
 -    spatial_log.debug(("return value:", convert_point),)
@@ -200,7 +212,7 @@
      """
      |  単一の空間IDからその空間IDの頂点座標、または中心座標を取得する。
      |  頂点の座標は南緯、東経、上空方向は近接する頂点の座標と共有される。
-@@ -266,8 +257,176 @@
+@@ -266,8 +257,220 @@
      :rtype: list[object]
      """
      converted = in_to_internal(spatial_id)
@@ -223,149 +235,193 @@
 +    :param crs: ユーザ指定CRS
 +    :type crs: int
 +    """
-+    if option == const.Point_Option.CENTER:
-+        center_points = []
-+        lon_list = []
-+        lat_list = []
-+        alt_list = []
-+        # まずWGS84で中心座標をまとめて求める
-+        for spatial_id in spatial_ids:
-+            parts = spatial_id.split('/')
-+            if len(parts) != 5:
-+                raise SpatialIdError("INPUT_VALUE_ERROR")
-+            try:
-+                h_zoom, lon_index, lat_index, v_zoom, alt_index = (
-+                    int(parts[0]), int(parts[1]), int(parts[2]),
-+                    int(parts[3]), int(parts[4])
-+                )
-+            except ValueError as exc:
-+                raise SpatialIdError("INPUT_VALUE_ERROR") from exc
++    if option not in (const.Point_Option.CENTER, const.Point_Option.VERTEX):
++        raise SpatialIdError("OPTION_FAILED_ERROR")
 +
-+            if not (check_zoom(h_zoom) and check_zoom(v_zoom)):
-+                raise SpatialIdError("INPUT_VALUE_ERROR")
++    # 変換不要のホットパス。中間配列を避けて Point を直接生成する。
++    if crs == CRS:
++        if option == const.Point_Option.CENTER:
++            center_points = []
++            append_center = center_points.append
++            for spatial_id in spatial_ids:
++                parts = spatial_id.split('/')
++                if len(parts) != 5:
++                    raise SpatialIdError("INPUT_VALUE_ERROR")
++                try:
++                    h_zoom = int(parts[0])
++                    lon_index = int(parts[1])
++                    lat_index = int(parts[2])
++                    v_zoom = int(parts[3])
++                    alt_index = int(parts[4])
++                except ValueError as exc:
++                    raise SpatialIdError("INPUT_VALUE_ERROR") from exc
 +
-+            vertical_point = _get_altitude_on_vertical_index_and_zoom(
-+                alt_index, v_zoom)
++                if not (0 <= h_zoom <= 35 and 0 <= v_zoom <= 35):
++                    raise SpatialIdError("INPUT_VALUE_ERROR")
 +
-+            pow_h_zoom = 1 << h_zoom
-+            if lon_index.__gt__(pow_h_zoom-1) or lon_index.__lt__(0):
-+                lon_index = lon_index % pow_h_zoom
-+            if lat_index.__gt__(pow_h_zoom-1):
-+                lat_index = pow_h_zoom-1
-+            elif lat_index.__lt__(0):
-+                lat_index = 0
++                tiles = 1 << h_zoom
++                max_index = tiles - 1
++                if lon_index < 0 or lon_index > max_index:
++                    lon_index %= tiles
++                if lat_index < 0:
++                    lat_index = 0
++                elif lat_index > max_index:
++                    lat_index = max_index
 +
-+            center_lon_index = lon_index + 0.5
-+            center_lat_index = lat_index + 0.5
-+            lon = _calc_lon_on_index(center_lon_index, h_zoom)
-+            lat = _calc_lat_on_index(center_lat_index, h_zoom)
-+            alt = vertical_point.alt + (vertical_point.resolution/2)
++                lon = (lon_index + 0.5) * 360.0 / tiles - 180.0
++                lat = degrees(atan(sinh(pi * (1.0 - 2.0 * (lat_index + 0.5) / tiles))))
++                resolution = ldexp(1.0, 25 - v_zoom)
++                alt = alt_index * resolution + (resolution * 0.5)
++                append_center(Point(lon, lat, alt))
 +
-+            lon_list.append(lon)
-+            lat_list.append(lat)
-+            alt_list.append(alt)
-+
-+        # 出力CRSに応じて一括で変換
-+        if CRS == crs:
-+            for lon, lat, alt in zip(lon_list, lat_list, alt_list):
-+                center_points.append(Point(lon, lat, alt))
 +            return center_points
 +
-+        try:
-+            transformer = get_transformer(CRS, crs)
-+            conv_lon, conv_lat, conv_alt = transformer.transform(
-+                lon_list, lat_list, alt_list, errcheck=True)
-+        except Exception:
-+            raise SpatialIdError("VALUE_CONVERT_ERROR")
-+
-+        if transformer.target_crs.is_projected:
-+            for x, y, alt, lon, lat in zip(
-+                    conv_lon, conv_lat, conv_alt, lon_list, lat_list):
-+                center_points.append(
-+                    Projected_Point(x, y, alt, lon=lon, lat=lat)
-+                )
-+        elif transformer.target_crs.is_geographic:
-+            for lon, lat, alt in zip(conv_lon, conv_lat, conv_alt):
-+                center_points.append(Point(lon, lat, alt))
-+        else:
-+            raise SpatialIdError("VALUE_CONVERT_ERROR")
-+
-+        return center_points
-+
-+    elif option == const.Point_Option.VERTEX:
-+        # 頂点座標を全空間ID分まとめて算出し、CRS変換も一括実行する。
-+        lon_list = []
-+        lat_list = []
-+        alt_list = []
-+
++        vertex_points = []
++        append_vertex = vertex_points.append
 +        for spatial_id in spatial_ids:
 +            parts = spatial_id.split('/')
 +            if len(parts) != 5:
 +                raise SpatialIdError("INPUT_VALUE_ERROR")
 +            try:
-+                h_zoom, lon_index, lat_index, v_zoom, alt_index = (
-+                    int(parts[0]), int(parts[1]), int(parts[2]),
-+                    int(parts[3]), int(parts[4])
-+                )
++                h_zoom = int(parts[0])
++                lon_index = int(parts[1])
++                lat_index = int(parts[2])
++                v_zoom = int(parts[3])
++                alt_index = int(parts[4])
 +            except ValueError as exc:
 +                raise SpatialIdError("INPUT_VALUE_ERROR") from exc
 +
-+            if not (check_zoom(h_zoom) and check_zoom(v_zoom)):
++            if not (0 <= h_zoom <= 35 and 0 <= v_zoom <= 35):
 +                raise SpatialIdError("INPUT_VALUE_ERROR")
 +
-+            vertical_point = _get_altitude_on_vertical_index_and_zoom(
-+                alt_index, v_zoom)
-+
-+            pow_h_zoom = 1 << h_zoom
-+            if lat_index.__gt__(pow_h_zoom-1):
-+                lat_index = pow_h_zoom-1
-+            elif lat_index.__lt__(0):
++            tiles = 1 << h_zoom
++            max_index = tiles - 1
++            if lon_index < 0 or lon_index > max_index:
++                lon_index %= tiles
++            if lat_index < 0:
 +                lat_index = 0
-+            if lon_index.__gt__(pow_h_zoom-1) or lon_index.__lt__(0):
-+                lon_index = lon_index % pow_h_zoom
++            elif lat_index > max_index:
++                lat_index = max_index
 +
-+            north_lat = _calc_lat_on_index(lat_index, h_zoom)
-+            south_lat = _calc_lat_on_index(lat_index+1, h_zoom)
-+            west_lon = _calc_lon_on_index(lon_index, h_zoom)
-+            east_lon = _calc_lon_on_index(lon_index+1, h_zoom)
-+            bottom_alt = vertical_point.alt
-+            top_alt = vertical_point.alt + vertical_point.resolution
++            west_lon = lon_index * 360.0 / tiles - 180.0
++            east_lon = (lon_index + 1) * 360.0 / tiles - 180.0
++            north_lat = degrees(atan(sinh(pi * (1.0 - 2.0 * lat_index / tiles))))
++            south_lat = degrees(atan(sinh(pi * (1.0 - 2.0 * (lat_index + 1) / tiles))))
++            resolution = ldexp(1.0, 25 - v_zoom)
++            bottom_alt = alt_index * resolution
++            top_alt = bottom_alt + resolution
 +
-+            # 単体APIの順序を維持する: NWB, NEB, SEB, SWB, NWT, NET, SET, SWT
-+            lon_list.extend([west_lon, east_lon, east_lon, west_lon,
-+                             west_lon, east_lon, east_lon, west_lon])
-+            lat_list.extend([north_lat, north_lat, south_lat, south_lat,
-+                             north_lat, north_lat, south_lat, south_lat])
-+            alt_list.extend([bottom_alt, bottom_alt, bottom_alt, bottom_alt,
-+                             top_alt, top_alt, top_alt, top_alt])
++            # 単体APIと同じ順序: NWB, NEB, SEB, SWB, NWT, NET, SET, SWT
++            append_vertex(Point(west_lon, north_lat, bottom_alt))
++            append_vertex(Point(east_lon, north_lat, bottom_alt))
++            append_vertex(Point(east_lon, south_lat, bottom_alt))
++            append_vertex(Point(west_lon, south_lat, bottom_alt))
++            append_vertex(Point(west_lon, north_lat, top_alt))
++            append_vertex(Point(east_lon, north_lat, top_alt))
++            append_vertex(Point(east_lon, south_lat, top_alt))
++            append_vertex(Point(west_lon, south_lat, top_alt))
 +
-+        if CRS == crs:
-+            return [Point(lon, lat, alt) for lon, lat, alt in
-+                    zip(lon_list, lat_list, alt_list)]
++        return vertex_points
 +
-+        try:
-+            transformer = get_transformer(CRS, crs)
-+            conv_lon, conv_lat, conv_alt = transformer.transform(
-+                lon_list, lat_list, alt_list, errcheck=True)
-+        except Exception:
-+            raise SpatialIdError("VALUE_CONVERT_ERROR")
++    # CRS変換が必要な場合のみ、座標配列を作って一括変換する。
++    lon_list = []
++    lat_list = []
++    alt_list = []
++    lon_append = lon_list.append
++    lat_append = lat_list.append
++    alt_append = alt_list.append
 +
-+        vertex_points = []
-+        if transformer.target_crs.is_projected:
-+            for x, y, alt, lon, lat in zip(
-+                    conv_lon, conv_lat, conv_alt, lon_list, lat_list):
-+                vertex_points.append(
-+                    Projected_Point(x, y, alt, lon=lon, lat=lat)
-+                )
-+            return vertex_points
-+        elif transformer.target_crs.is_geographic:
-+            for lon, lat, alt in zip(conv_lon, conv_lat, conv_alt):
-+                vertex_points.append(Point(lon, lat, alt))
-+            return vertex_points
-+        else:
-+            raise SpatialIdError("VALUE_CONVERT_ERROR")
++    if option == const.Point_Option.CENTER:
++        for spatial_id in spatial_ids:
++            parts = spatial_id.split('/')
++            if len(parts) != 5:
++                raise SpatialIdError("INPUT_VALUE_ERROR")
++            try:
++                h_zoom = int(parts[0])
++                lon_index = int(parts[1])
++                lat_index = int(parts[2])
++                v_zoom = int(parts[3])
++                alt_index = int(parts[4])
++            except ValueError as exc:
++                raise SpatialIdError("INPUT_VALUE_ERROR") from exc
++
++            if not (0 <= h_zoom <= 35 and 0 <= v_zoom <= 35):
++                raise SpatialIdError("INPUT_VALUE_ERROR")
++
++            tiles = 1 << h_zoom
++            max_index = tiles - 1
++            if lon_index < 0 or lon_index > max_index:
++                lon_index %= tiles
++            if lat_index < 0:
++                lat_index = 0
++            elif lat_index > max_index:
++                lat_index = max_index
++
++            lon_append((lon_index + 0.5) * 360.0 / tiles - 180.0)
++            lat_append(degrees(atan(sinh(pi * (1.0 - 2.0 * (lat_index + 0.5) / tiles)))))
++            resolution = ldexp(1.0, 25 - v_zoom)
++            alt_append(alt_index * resolution + (resolution * 0.5))
 +    else:
-+        raise SpatialIdError("OPTION_FAILED_ERROR")
++        lon_extend = lon_list.extend
++        lat_extend = lat_list.extend
++        alt_extend = alt_list.extend
++        for spatial_id in spatial_ids:
++            parts = spatial_id.split('/')
++            if len(parts) != 5:
++                raise SpatialIdError("INPUT_VALUE_ERROR")
++            try:
++                h_zoom = int(parts[0])
++                lon_index = int(parts[1])
++                lat_index = int(parts[2])
++                v_zoom = int(parts[3])
++                alt_index = int(parts[4])
++            except ValueError as exc:
++                raise SpatialIdError("INPUT_VALUE_ERROR") from exc
++
++            if not (0 <= h_zoom <= 35 and 0 <= v_zoom <= 35):
++                raise SpatialIdError("INPUT_VALUE_ERROR")
++
++            tiles = 1 << h_zoom
++            max_index = tiles - 1
++            if lon_index < 0 or lon_index > max_index:
++                lon_index %= tiles
++            if lat_index < 0:
++                lat_index = 0
++            elif lat_index > max_index:
++                lat_index = max_index
++
++            west_lon = lon_index * 360.0 / tiles - 180.0
++            east_lon = (lon_index + 1) * 360.0 / tiles - 180.0
++            north_lat = degrees(atan(sinh(pi * (1.0 - 2.0 * lat_index / tiles))))
++            south_lat = degrees(atan(sinh(pi * (1.0 - 2.0 * (lat_index + 1) / tiles))))
++            resolution = ldexp(1.0, 25 - v_zoom)
++            bottom_alt = alt_index * resolution
++            top_alt = bottom_alt + resolution
++
++            lon_extend([west_lon, east_lon, east_lon, west_lon,
++                        west_lon, east_lon, east_lon, west_lon])
++            lat_extend([north_lat, north_lat, south_lat, south_lat,
++                        north_lat, north_lat, south_lat, south_lat])
++            alt_extend([bottom_alt, bottom_alt, bottom_alt, bottom_alt,
++                        top_alt, top_alt, top_alt, top_alt])
++
++    try:
++        transformer = get_transformer(CRS, crs)
++        conv_lon, conv_lat, conv_alt = transformer.transform(
++            lon_list, lat_list, alt_list, errcheck=True)
++    except Exception:
++        raise SpatialIdError("VALUE_CONVERT_ERROR")
++
++    if transformer.target_crs.is_projected:
++        return [
++            Projected_Point(x, y, alt, lon=lon, lat=lat)
++            for x, y, alt, lon, lat in zip(
++                conv_lon, conv_lat, conv_alt, lon_list, lat_list
++            )
++        ]
++    if transformer.target_crs.is_geographic:
++        return [Point(lon, lat, alt) for lon, lat, alt in zip(conv_lon, conv_lat, conv_alt)]
++    raise SpatialIdError("VALUE_CONVERT_ERROR")
 +
 +
 +def f_get_points_on_spatial_ids(
@@ -379,7 +435,7 @@
  
  
  def _get_horizontal_tile_id_on_point(lon: float, lat: float, zoom: int) -> str:
-@@ -327,8 +486,8 @@
+@@ -327,8 +530,8 @@
      return ''.join(tile_id)
  
  
@@ -390,7 +446,7 @@
      """
      |  垂直方向の位置と精度から原点に近い高さと分解能を取得する。
      |  入力された位置が負の場合は、原点に遠い高さと分解能を取得する。
-@@ -339,19 +498,21 @@
+@@ -339,19 +542,21 @@
      :type zoom: int
      :returns: 高さ(単位:m)と分解能が格納されたオブジェクト
      :rtype: object
@@ -423,17 +479,18 @@
      """
      |  緯度、経度、高さから精度ごとの一辺の長さのボクセルの中心点の座標を取得する。
  
-@@ -372,18 +533,19 @@
+@@ -371,19 +576,20 @@
+          "lat_index:", lat_index,
           "h_zoom:", h_zoom,
           "vertical_point:", vertical_point),)
- 
+-
 -    # 経度の取得
 -    if lon_index.__gt__(2**h_zoom-1) or lon_index.__lt__(0):
 -        # インデックスの範囲を超えている場合はn周分を無視する
 -        lon_index = lon_index % 2**h_zoom
 -    center_lon_index = lon_index+0.5
 -    center_lon = _calc_lon_on_index(center_lon_index, h_zoom)
--
+ 
 -    # 緯度の取得
 -    if lat_index.__gt__(2**h_zoom-1):
 -        lat_index = 2**h_zoom-1
@@ -455,7 +512,7 @@
      center_lat_index = lat_index+0.5
      center_lat = _calc_lat_on_index(center_lat_index, h_zoom)
  
-@@ -411,19 +573,20 @@
+@@ -411,19 +617,20 @@
      :returns: 各頂点のリスト
      :rtype: list[object]
      """
@@ -489,7 +546,7 @@
  
      # タイルの上辺の緯度
      north_lat = _calc_lat_on_index(lat_index, h_zoom)
-@@ -432,9 +595,9 @@
+@@ -432,9 +639,9 @@
      south_lat = _calc_lat_on_index(lat_index+1, h_zoom)
  
      # 経度の取得
@@ -502,7 +559,7 @@
  
      west_lon = _calc_lon_on_index(lon_index, h_zoom)
      east_lon = _calc_lon_on_index(lon_index+1, h_zoom)
-@@ -477,7 +640,8 @@
+@@ -477,7 +684,8 @@
      return point_list
  
  
@@ -512,7 +569,7 @@
      """
      |  緯度方向のインデックスと精度から緯度を計算する。
  
-@@ -493,7 +657,8 @@
+@@ -493,7 +701,8 @@
      return lat
  
  
