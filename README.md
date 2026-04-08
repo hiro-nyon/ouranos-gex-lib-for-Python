@@ -17,12 +17,24 @@ cd src
 pip install .
 ```
 ※pipコマンドはpythonの実行環境に合わせます。
+※`pybullet` のビルド/導入に失敗する環境では、`micromamba` 環境を作成してその中でインストールする運用を推奨します。
+```
+micromamba create -n gex python=3.11 -y
+micromamba run -n gex python -m pip install .
+```
 
 3. APIをimportして実行します。
 ```
 import SpatialId.xxx
 ```
 importと呼び出しの例はexamples/examples_api.pyにあります。
+
+## 追加API（バッチ処理）
+- 複数空間IDを一括で座標化するAPIを利用できます。
+  - `get_points_on_spatial_ids(spatial_ids, option, crs=4326)`
+  - `f_get_points_on_spatial_ids(spatial_ids, option, crs=4326)`
+- `option=Point_Option.CENTER` の返却件数は入力空間ID数と同じです。
+- `option=Point_Option.VERTEX` の返却件数は入力空間ID数の8倍です（空間IDごとに8頂点を連結）。
 
 ## 前提ソフトウェア
 - Python

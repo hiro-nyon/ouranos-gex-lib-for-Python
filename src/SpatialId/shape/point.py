@@ -270,6 +270,36 @@ def f_get_point_on_spatial_id(spatial_id: str, option: enum.Enum, crs: int = CRS
     return out
 
 
+def get_points_on_spatial_ids(
+        spatial_ids: list[str], option: enum.Enum, crs: int = CRS) -> list[object]:
+    """
+    | 複数の空間IDから中心点または頂点座標をまとめて取得する。
+
+    :param spatial_ids: 空間IDのリスト(内部表記: h_zoom/lon_index/lat_index/v_zoom/alt_index)
+    :type spatial_ids: list[str]
+    :param option: Point_Option
+    :type option: Enum
+    :param crs: ユーザ指定CRS
+    :type crs: int
+    :returns: 空間IDの中心点または頂点のリスト
+    :rtype: list[object]
+    """
+    points = []
+    for spatial_id in spatial_ids:
+        points.extend(get_point_on_spatial_id(spatial_id, option, crs))
+    return points
+
+
+def f_get_points_on_spatial_ids(
+        spatial_ids: list[str], option: enum.Enum, crs: int = CRS) -> list[object]:
+    """
+    | 複数の空間IDから中心点または頂点座標をまとめて取得する(f_版)。
+    | 入力空間IDは z/f/x/y 形式を想定し、内部形式に変換して処理する。
+    """
+    internal_ids = [in_to_internal(spatial_id) for spatial_id in spatial_ids]
+    return get_points_on_spatial_ids(internal_ids, option, crs)
+
+
 def _get_horizontal_tile_id_on_point(lon: float, lat: float, zoom: int) -> str:
     """
     | 経度緯度から水平方向のタイルIDを計算する。
