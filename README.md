@@ -7,6 +7,11 @@
 <!--[Digital Architecture Design Center 4次元時空間情報基盤 ガイドライン](https://www.ipa.go.jp/digital/architecture/project/autonomousmobilerobot/3dspatial_guideline.html)-->
 <p><a href="https://www.ipa.go.jp/digital/architecture/project/autonomousmobilerobot/3dspatial_guideline.html" target="_blank">Digital Architecture Design Center 4次元時空間情報基盤アーキテクチャガイドライン（β版）</a></p>
 
+## このforkでの追加変更
+- 複数の空間IDをまとめて座標へ変換する `get_points_on_spatial_ids` / `f_get_points_on_spatial_ids` を追加しています。
+- バッチ変換時の座標計算と CRS 変換を軽量化し、大量入力での処理効率を改善しています。
+- `pybullet` の導入に失敗しやすい環境向けに、`micromamba` を使ったインストール手順を追記しています。
+
 ## 共通ライブラリ利用方法
 1. 下記ディレクトリに移動します。
 ```
