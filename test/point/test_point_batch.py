@@ -72,3 +72,8 @@ def test_f_get_points_on_spatial_ids_center_matches_single_api():
 def test_get_points_on_spatial_ids_raises_for_invalid_option():
     with pytest.raises(SpatialIdError):
         get_points_on_spatial_ids(["18/232837/103222/18/32"], None, 4326)
+
+
+def test_get_points_on_spatial_ids_raises_for_invalid_spatial_id():
+    with pytest.raises(SpatialIdError):
+        get_points_on_spatial_ids(["invalid"], enum.Point_Option.CENTER, 4326)
